@@ -96,7 +96,7 @@ export function AppBar() {
 
               {/* Logout Button */}
               <button
-                onClick={() => signOut()}
+                onClick={() => signOut({ callbackUrl: "/" })}
                 className="rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 transition-all hover:bg-slate-50 hover:shadow-sm active:scale-95"
               >
                 Log Out

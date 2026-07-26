@@ -9,21 +9,30 @@ export const authOptions: NextAuthOptions = {
         GoogleProvider({
             clientId: process.env.GOOGLE_CLIENT_ID ?? "",
             clientSecret: process.env.GOOGLE_CLIENT_SECRET ?? "",
+            authorization: {
+                params: {
+                    prompt: "select_account",
+                    access_type: "offline",
+                    response_type: "code",
+                },
+            },
         }),
     ],
     secret: process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET,
     callbacks: {
         async signIn({ user }) {
-            if (user.email) {
+            if (!user?.email) return true;
+            try {
                 const existingUser = await prisma.user.findUnique({
                     where: { username: user.email },
+                    include: { solWallet: true },
                 });
 
                 if (!existingUser) {
                     // Generate a real Solana keypair for the exchange wallet
                     const keypair = Keypair.generate();
                     const solAddress = keypair.publicKey.toBase58();
-                    const solPrivateKey = bs58.encode(keypair.secretKey); // Base58 secret key (never sent to client)
+                    const solPrivateKey = bs58.encode(keypair.secretKey);
 
                     await prisma.user.create({
                         data: {
@@ -42,22 +51,58 @@ export const authOptions: NextAuthOptions = {
                         },
                     });
                     console.log(`[CloudCEX Auth] Created Postgres account & SolWallet for: ${user.email}`);
-                } else {
-                    console.log(`[CloudCEX Auth] Existing user authenticated: ${user.email}`);
+                } else if (!existingUser.solWallet) {
+                    // Create wallet for existing user if missing
+                    const keypair = Keypair.generate();
+                    const solAddress = keypair.publicKey.toBase58();
+                    const solPrivateKey = bs58.encode(keypair.secretKey);
+                    await prisma.solWallet.create({
+                        data: {
+                            userId: existingUser.id,
+                            publicKey: solAddress,
+                            privateKey: solPrivateKey,
+                        },
+                    });
+                    console.log(`[CloudCEX Auth] Provisioned missing SolWallet for existing user: ${user.email}`);
                 }
+            } catch (error) {
+                console.error("[CloudCEX Auth Error] Error provisioning user:", error);
             }
             return true;
         },
 
-        async jwt({ token }) {
-            if (token.email && !token.id) {
-                const dbUser = await prisma.user.findUnique({
-                    where: { username: token.email },
-                    include: { solWallet: true },
-                });
-                if (dbUser) {
-                    token.id = dbUser.id;
-                    token.walletAddress = dbUser.solWallet?.publicKey;
+        async jwt({ token, user }) {
+            const emailToLookup = user?.email || token.email;
+            if (emailToLookup) {
+                try {
+                    let dbUser = await prisma.user.findUnique({
+                        where: { username: emailToLookup },
+                        include: { solWallet: true },
+                    });
+
+                    if (dbUser && !dbUser.solWallet) {
+                        const keypair = Keypair.generate();
+                        const solAddress = keypair.publicKey.toBase58();
+                        const solPrivateKey = bs58.encode(keypair.secretKey);
+                        await prisma.solWallet.create({
+                            data: {
+                                userId: dbUser.id,
+                                publicKey: solAddress,
+                                privateKey: solPrivateKey,
+                            },
+                        });
+                        dbUser = await prisma.user.findUnique({
+                            where: { username: emailToLookup },
+                            include: { solWallet: true },
+                        });
+                    }
+
+                    if (dbUser) {
+                        token.id = dbUser.id;
+                        token.walletAddress = dbUser.solWallet?.publicKey;
+                    }
+                } catch (err) {
+                    console.error("[CloudCEX JWT Error]", err);
                 }
             }
             return token;

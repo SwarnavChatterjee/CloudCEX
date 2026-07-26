@@ -57,21 +57,28 @@ export default function Dashboard() {
   const [copied, setCopied] = useState(false);
   const [tokens, setTokens] = useState<Token[]>([]);
   const [tokensLoading, setTokensLoading] = useState(false);
+  const [publicKey, setPublicKey] = useState(session?.user?.walletAddress ?? "");
 
-  const publicKey = session?.user?.walletAddress ?? "";
+  // Update publicKey if session updates
+  useEffect(() => {
+    if (session?.user?.walletAddress) {
+      setPublicKey(session.user.walletAddress);
+    }
+  }, [session?.user?.walletAddress]);
 
   // Fetch real on-chain SPL tokens
   useEffect(() => {
-    if (!session?.user?.walletAddress) return;
+    if (!session?.user) return;
     setTokensLoading(true);
     fetch("/api/wallet/tokens")
       .then((r) => r.json())
       .then((data) => {
         if (data.tokens) setTokens(data.tokens);
+        if (data.walletAddress) setPublicKey(data.walletAddress);
       })
       .catch(() => {})
       .finally(() => setTokensLoading(false));
-  }, [session?.user?.walletAddress]);
+  }, [session?.user]);
 
   // ── Loading ───────────────────────────────────────────────────────────────
   if (status === "loading") {
